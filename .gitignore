@@ -1,0 +1,61 @@
+.env
+# Python cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Virtual environments
+venv/
+env/
+ENV/
+.venv/
+
+# Django stuff
+*.log
+local_settings.py
+db.sqlite3
+db.sqlite3-journal
+
+# Environment variables
+.env
+
+# Static files collected by Django
+staticfiles/
+
+# Media uploads
+media/
+
+# Migrations (optional if team policy requires ignoring them)
+# */migrations/*
+# !*/migrations/__init__.py
+
+# IDE / Editor files
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Testing
+.coverage
+htmlcov/
+.pytest_cache/
+
+# Node (if frontend inside project)
+node_modules/
+
+# Build files
+dist/
+build/
+
+# Docker
+*.pid
+*.seed
+*.pid.lock
+
+# Secrets
+*.key
+*.pem
