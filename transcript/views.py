@@ -175,23 +175,34 @@ def analyze_speaker_sentiment(content):
         lines = content.split('\n')
         dialogue_lines = []
 
+        # Sections to skip that have colons but aren't speaker dialogue
+        metadata_keywords = ['Decisions', 'Action Items', 'Action Item', 'Decision', 'Responsible', 'Due Date', 'Task:', 'Summary', 'Next Goal', 'Date:', 'Participants:']
+        
         for line in lines:
             line = line.strip()
-            # Skip header lines
+            
+            # Skip header lines and empty lines
             if (line.startswith('Date:') or line.startswith('Participants:') or
                 line.startswith('Weekly') or not line or len(line) < 10):
                 continue
+            
+            # Skip metadata lines
+            is_metadata = any(line.startswith(kw) for kw in metadata_keywords)
+            if is_metadata:
+                continue
+                
             dialogue_lines.append(line)
 
         # Extract speaker turns from cleaned content
         speaker_segments = {}
-
         current_speaker = None
         current_text = []
 
         for line in dialogue_lines:
-            # Check if line starts with speaker name
-            if ':' in line and len(line.split(':')[0].strip()) < 30:
+            # Check if line starts with speaker name (format: "Name: dialogue" or "Name mentioned...")
+            has_colon = ':' in line
+            
+            if has_colon and len(line.split(':')[0].strip()) < 30:
                 # Save previous speaker segment
                 if current_speaker and current_text:
                     speaker_segments.setdefault(current_speaker, []).extend(current_text)
@@ -201,16 +212,16 @@ def analyze_speaker_sentiment(content):
                 speaker_name = parts[0].strip()
 
                 # Skip header-like lines that aren't actual speakers
-                header_keywords = ['Date', 'Participants', 'Weekly', 'Meeting', 'Transcript']
+                header_keywords = ['Date', 'Participants', 'Weekly', 'Meeting', 'Transcript', 'Discussion']
                 is_header = any(keyword in speaker_name for keyword in header_keywords)
 
-                # Also skip if the speaker name is too long or contains non-name characters
-                name_valid = (len(speaker_name) <= 20 and
-                             speaker_name.replace(' ', '').replace('(', '').replace(')', '').replace('-', '').isalnum())
+                # Validate speaker name
+                name_valid = (len(speaker_name) <= 20 and len(speaker_name) >= 2 and
+                             speaker_name.replace(' ', '').replace('(', '').replace(')', '').replace('-', '').replace('–', '').replace('–', '').isalnum())
 
                 if not is_header and name_valid:
                     current_speaker = speaker_name
-                    current_text = [parts[1].strip()] if len(parts) > 1 else []
+                    current_text = [parts[1].strip()] if len(parts) > 1 and parts[1].strip() else []
                 else:
                     current_speaker = None
                     current_text = []
@@ -735,9 +746,9 @@ def transcript_sentiment(request, transcript_id):
     
     force_refresh = request.query_params.get('refresh', 'false').lower() == 'true'
     
-    # Check if analysis exists and is completed (unless force refresh)
+    # Check if analysis exists, is completed, AND has timeline data
     analysis = getattr(t, 'sentiment_analysis', None)
-    if analysis and analysis.analysis_status == 'completed' and not force_refresh:
+    if analysis and analysis.analysis_status == 'completed' and analysis.timeline.exists() and not force_refresh:
         # Return cached results
         timeline_data = [
             {
@@ -811,10 +822,12 @@ def transcript_speaker_sentiment(request, transcript_id):
     except Transcript.DoesNotExist:
         return Response({"error": "Transcript not found"}, status=404)
     
-    # Check if analysis exists and is completed
+    force_refresh = request.query_params.get('refresh', 'false').lower() == 'true'
+    
+    # Check if analysis exists, is completed, AND has speaker data
     analysis = getattr(t, 'sentiment_analysis', None)
-    if analysis and analysis.analysis_status == 'completed':
-        # Return cached results
+    if analysis and analysis.analysis_status == 'completed' and analysis.speakers.exists() and not force_refresh:
+        # Return cached results only if speakers actually exist
         speaker_data = [
             {
                 'speaker': item.speaker,
@@ -861,9 +874,14 @@ def transcript_speaker_sentiment(request, transcript_id):
                     key_phrases=speaker['key_phrases']
                 )
             
-            # Update processing time if this is the first analysis
-            if not analysis.processing_time:
-                analysis.processing_time = processing_time
+            # Update analysis with processing time and mark as completed
+            analysis.processing_time = processing_time
+            analysis.analysis_status = 'completed'
+            analysis.save()
+        else:
+            # Already has speakers, just mark as completed if not already
+            if analysis.analysis_status != 'completed':
+                analysis.analysis_status = 'completed'
                 analysis.save()
         
         # Get the speaker data (whether newly created or existing)
@@ -883,7 +901,7 @@ def transcript_speaker_sentiment(request, transcript_id):
             "transcript_id": transcript_id,
             "file_name": t.file_name,
             "speakers": speaker_data,
-            "cached": analysis.analysis_status == 'completed'
+            "cached": False
         })
         
     except Exception as e:
@@ -901,9 +919,11 @@ def transcript_flagged_sections(request, transcript_id):
     except Transcript.DoesNotExist:
         return Response({"error": "Transcript not found"}, status=404)
     
-    # Check if analysis exists and is completed
+    force_refresh = request.query_params.get('refresh', 'false').lower() == 'true'
+    
+    # Check if analysis exists, is completed, AND has flagged section data
     analysis = getattr(t, 'sentiment_analysis', None)
-    if analysis and analysis.analysis_status == 'completed':
+    if analysis and analysis.analysis_status == 'completed' and analysis.flagged_sections.exists() and not force_refresh:
         # Return cached results
         flagged_data = [
             {
@@ -947,6 +967,15 @@ def transcript_flagged_sections(request, transcript_id):
                     text_preview=section['text_preview'],
                     flag_reason=section['flag_reason']
                 )
+            
+            # Mark analysis as completed
+            analysis.analysis_status = 'completed'
+            analysis.save()
+        else:
+            # Already has flagged sections, just mark as completed if not already
+            if analysis.analysis_status != 'completed':
+                analysis.analysis_status = 'completed'
+                analysis.save()
         
         # Get the flagged data (whether newly created or existing)
         flagged_data = [
@@ -965,7 +994,7 @@ def transcript_flagged_sections(request, transcript_id):
             "transcript_id": transcript_id,
             "file_name": t.file_name,
             "flagged_sections": flagged_data,
-            "cached": analysis.analysis_status == 'completed'
+            "cached": False
         })
         
     except Exception as e:
